@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="nl">
 
 <head>
     <meta charset="UTF-8">
@@ -149,12 +149,59 @@
         }
 
         .word-display {
-            font-size: clamp(0.5rem, 8vw, 4rem);
+            font-size: clamp(1.7rem, 8vw, 4rem);
             margin-bottom: 50px;
             font-weight: 700;
             letter-spacing: -1px;
             text-align: center;
-            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }
+
+        .word-meaning {
+            display: block;
+            font-size: 0.45em;
+            letter-spacing: normal;
+        }
+
+        .word-info {
+            font-size: 0.35em;
+            vertical-align: super;
+            margin-left: 0.2em;
+            letter-spacing: normal;
+            text-decoration: none;
+        }
+
+        .game-container.combined-mode {
+            display: grid;
+        }
+
+        .combined-mode .word-display {
+            position: relative;
+            z-index: 1;
+            grid-area: 1 / 1;
+            align-self: center;
+            margin: 0 auto;
+            width: fit-content;
+            max-width: 90%;
+            padding: 5px 12px;
+            border-radius: 8px;
+            background: var(--bg-color);
+        }
+
+        .combined-mode .button-group {
+            grid-area: 1 / 1;
+            gap: 12px;
+        }
+
+        .combined-mode button.game-btn {
+            flex: 1;
+            min-width: 0;
+            height: 230px;
+            padding: 15px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
         }
 
         .button-group {
@@ -250,6 +297,17 @@
         .back-btn:hover {
             background-color: #555;
         }
+
+        @media (max-width: 480px) {
+            .top-controls {
+                top: 10px;
+                right: 10px;
+                gap: 5px;
+            }
+            .serve-made-errors-btn {
+                padding: 8px;
+            }
+        }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
 </head>
@@ -264,9 +322,11 @@
 
         <!-- Hamburger Menu -->
         <div class="menu-container">
-            <button class="hamburger-btn" onclick="toggleMenu()">☰</button>
+            <button class="hamburger-btn" onclick="toggleMenu()" aria-label="Oefenmodus kiezen">☰</button>
             <div class="dropdown-menu" id="dropdown-menu">
-                <button class="menu-item" id="mode-toggle-btn" onclick="toggleDieDatMode()">Wissel naar die/dat</button>
+                <button class="menu-item" onclick="setMode('article')">de / het</button>
+                <button class="menu-item" onclick="setMode('relative')">een ... die / dat</button>
+                <button class="menu-item" onclick="setMode('combined')">de ... die / het ... dat</button>
             </div>
         </div>
     </div>
@@ -294,7 +354,8 @@
 
         // 0. STATE
         let madeErrors = {};
-        let dieDatMode = false; // New state variable
+        let mode = 'article';
+        let acceptingChoice = false;
 
         // 1. DATA SETUP
         let wordList = [];
@@ -375,7 +436,7 @@
 
         function returnToGame() {
             errorView.style.display = 'none';
-            gameView.style.display = 'block';
+            gameView.style.display = '';
         }
 
         function resetData() {
@@ -395,7 +456,7 @@
 
             wordList.forEach(item => {
                 if (item === "") return;
-                const [article, noun] = item.split(":");
+                const { article, noun } = item;
                 const errorKey = article.toUpperCase() + " " + noun.trim();
                 if (madeErrors.hasOwnProperty(errorKey)) {
                     errorItems.push(item);
@@ -408,7 +469,6 @@
             wordList = [...errorItems, ...otherItems];
         }
 
-        // --- NEW: HAMBURGER MENU & MODE TOGGLE ---
         function toggleMenu() {
             document.getElementById('dropdown-menu').classList.toggle('show');
         }
@@ -420,9 +480,9 @@
             }
         });
 
-        function toggleDieDatMode() {
-            dieDatMode = !dieDatMode;
-            document.getElementById('mode-toggle-btn').textContent = dieDatMode ? "Wissel naar de/het" : "Wissel naar die/dat";
+        function setMode(selectedMode) {
+            mode = selectedMode;
+            gameView.classList.toggle('combined-mode', mode === 'combined');
             updateGameButtons();
             refreshCurrentWordDisplay();
             toggleMenu();
@@ -431,29 +491,46 @@
         function updateGameButtons() {
             const btnDe = document.getElementById('btn-de');
             const btnHet = document.getElementById('btn-het');
-            if (dieDatMode) {
+            if (mode === 'combined') {
+                btnDe.innerHTML = '<span>de</span><span>die</span>';
+                btnHet.innerHTML = '<span>het</span><span>dat</span>';
+                btnDe.setAttribute('aria-label', 'de ... die (pijl links)');
+                btnHet.setAttribute('aria-label', 'het ... dat (pijl rechts)');
+            } else if (mode === 'relative') {
                 btnDe.innerHTML = 'die<br>←';
                 btnHet.innerHTML = 'dat<br>→';
+                btnDe.setAttribute('aria-label', 'die (pijl links)');
+                btnHet.setAttribute('aria-label', 'dat (pijl rechts)');
             } else {
                 btnDe.innerHTML = 'de<br>←';
                 btnHet.innerHTML = 'het<br>→';
+                btnDe.setAttribute('aria-label', 'de (pijl links)');
+                btnHet.setAttribute('aria-label', 'het (pijl rechts)');
             }
         }
 
         function refreshCurrentWordDisplay() {
             if (currentWordIndex < 0 || currentWordIndex >= wordList.length) return;
-            const currentItem = wordList[currentWordIndex].split(":");
-            let displayText = currentItem[1];
-
-            if (displayText.includes("(")) {
-                const constituents = displayText.split("(");
-                displayText = constituents[0] + "\n(" + constituents[1];
+            const { noun } = wordList[currentWordIndex];
+            const match = noun.match(/^(.+?)(?:\s*(\([^)]*\)))?$/);
+            const lemma = match[1].trim();
+            wordEl.replaceChildren();
+            if (mode === 'relative') wordEl.append('een', document.createElement('br'));
+            wordEl.append(document.createTextNode(lemma));
+            const link = document.createElement('a');
+            link.className = 'word-info';
+            link.href = `https://www.woordenboek.org/betekenis/${encodeURIComponent(lemma)}`;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            link.setAttribute('aria-label', `Betekenis van ${lemma} opzoeken (opent in een nieuw tabblad)`);
+            link.textContent = 'ⓘ';
+            wordEl.append(link);
+            if (match[2]) {
+                const meaning = document.createElement('span');
+                meaning.className = 'word-meaning';
+                meaning.textContent = match[2];
+                wordEl.append(meaning);
             }
-
-            if (dieDatMode) {
-                displayText = "een\n" + displayText;
-            }
-            wordEl.textContent = displayText;
         }
 
         // 4. CORE GAME FUNCTIONS
@@ -465,27 +542,17 @@
                 currentWordIndex++;
             }
 
-            const currentItem = wordList[currentWordIndex].split(":");
-            let displayText = currentItem[1];
-
-            if (displayText.includes("(")) {
-                const constituents = displayText.split("(");
-                displayText = constituents[0] + "\n(" + constituents[1];
-            }
-
-            if (dieDatMode) {
-                displayText = "een\n" + displayText;
-            }
-
-            wordEl.textContent = displayText;
+            refreshCurrentWordDisplay();
+            acceptingChoice = true;
             bodyEl.style.backgroundColor = '';
         }
 
         function handleChoice(userChoice) {
-            const word = wordList[currentWordIndex].split(":")[1];
-            const correctArticle = wordList[currentWordIndex].split(":")[0];
+            if (!acceptingChoice || gameView.style.display === 'none') return;
+            acceptingChoice = false;
+            const { noun: word, article: correctArticle } = wordList[currentWordIndex];
 
-            if (userChoice === correctArticle) {
+            if (correctArticle.split('/').includes(userChoice)) {
                 correctCount++;
                 flashScreen('green');
                 streak++;
@@ -518,6 +585,7 @@
         }
 
         document.addEventListener('keydown', (e) => {
+            if (e.target.closest('button, a, input, select, textarea') || e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
             if (e.key === 'h' || e.key === 'ArrowRight') handleChoice('het');
             if (e.key === 'd' || e.key === 'ArrowLeft') handleChoice('de');
         });
@@ -538,8 +606,14 @@
         async function init() {
             try {
                 const response = await fetch('lijst.txt');
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const wordListText = await response.text();
-                wordList = wordListText.split("\n");
+                wordList = wordListText.split(/\r?\n/).filter(line => line.trim()).map((line, index) => {
+                    const match = line.match(/^(de|het|de\/het):(.+)$/);
+                    if (!match) throw new Error(`Ongeldige regel ${index + 1} in lijst.txt`);
+                    return { article: match[1], noun: match[2].trim() };
+                });
+                if (!wordList.length) throw new Error('De woordenlijst is leeg');
 
                 loadUserData();
                 updateScoreDisplay();
@@ -547,7 +621,7 @@
                 loadNextWord();
             } catch (error) {
                 console.error("Failed to load words:", error);
-                wordEl.textContent = "ERROR";
+                wordEl.textContent = "De woordenlijst kon niet worden geladen.";
             }
         }
 
