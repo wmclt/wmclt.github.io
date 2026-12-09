@@ -332,7 +332,7 @@
     </div>
 
     <!-- Main Game Area -->
-    <div class="game-container" id="game-view">
+    <div class="game-container combined-mode" id="game-view">
         <h1 class="word-display" id="word">Loading...</h1>
         <div class="button-group">
             <button id="btn-de" class="game-btn" onclick="handleChoice('de')">de<br>←</button>
@@ -343,7 +343,7 @@
     <!-- Error View Container -->
     <div id="error-view">
         <h2>Gemaakte Fouten</h2>
-        <p>Hieronder staan de woorden die je het vaakst fout hebt gedaan:</p>
+        <p>Hieronder staan de woorden die je het vaakst fout hebt gedaan. Het saldo is het aantal fouten min het aantal juiste antwoorden: hoe hoger, hoe vaker het woord terugkomt.</p>
         <table class="error-table" id="errors-table-body">
         </table>
         <button class="back-btn" onclick="returnToGame()">Terug naar Spel</button>
@@ -353,8 +353,9 @@
         /* --- JAVASCRIPT LOGIC --- */
 
         // 0. STATE
-        let madeErrors = {};
-        let mode = 'article';
+        let madeErrors = {};   // totaal aantal fouten per woord
+        let wordScores = {};   // fouten min juiste antwoorden per woord (stuurt de frequentie)
+        let mode = 'combined';
         let acceptingChoice = false;
 
         // 1. DATA SETUP
@@ -384,6 +385,10 @@
             return array;
         }
 
+        function wordKey(item) {
+            return item.article.toUpperCase() + " " + item.noun.trim();
+        }
+
         function updateScoreDisplay() {
             const total = correctCount + incorrectCount;
             scoreEl.textContent = total === 0 ? "0 / 0" : `${correctCount} / ${total}`;
@@ -392,6 +397,7 @@
         function saveUserData() {
             localStorage.setItem('dutchTrainerStats', JSON.stringify({ correct: correctCount, incorrect: incorrectCount }));
             localStorage.setItem('madeErrors', JSON.stringify(madeErrors));
+            localStorage.setItem('wordScores', JSON.stringify(wordScores));
         }
 
         function loadUserData() {
@@ -410,22 +416,38 @@
                     madeErrors = JSON.parse(madeErrorsData);
                 } catch (e) { console.error("Error loading saved errors:", e); }
             }
+
+            try {
+                wordScores = JSON.parse(localStorage.getItem('wordScores')) || {};
+            } catch (e) {
+                console.error("Error loading saved word scores:", e);
+                wordScores = {};
+            }
+
+            // Migratie: bestaande fouten overnemen als beginsaldo
+            for (const [key, count] of Object.entries(madeErrors)) {
+                if (!(key in wordScores)) wordScores[key] = count;
+            }
         }
 
         function showErrorView() {
             const entries = Object.entries(madeErrors).sort((a, b) => b[1] - a[1]);
             const tableBody = document.getElementById('errors-table-body');
-            tableBody.innerHTML = `<thead><tr><th>Woord</th><th>Aantal Fouten</th></tr></thead>`;
+            tableBody.innerHTML = `<thead><tr><th>Woord</th><th>Aantal Fouten</th><th>Saldo</th></tr></thead>`;
 
             if (entries.length === 0) {
-                tableBody.innerHTML += `<tbody><tr><td colspan="2" style="text-align:center">Geen fouten gemaakt! 🎉</td></tr></tbody>`;
+                tableBody.innerHTML += `<tbody><tr><td colspan="3" style="text-align:center">Geen fouten gemaakt! 🎉</td></tr></tbody>`;
             } else {
                 let rows = '';
                 entries.forEach(([word, count]) => {
                     const parts = word.split(" ");
                     const article = parts[0];
                     const noun = parts.slice(1).join(" ");
-                    rows += `<tr><td><strong>${article}</strong> ${noun}</td><td style="color: #d32f2f; font-weight:bold;">${count}x</td></tr>`;
+                    const score = wordScores[word] || 0;
+                    const scoreColor = score > 0 ? '#d32f2f' : '#388e3c';
+                    rows += `<tr><td><strong>${article}</strong> ${noun}</td>`
+                        + `<td style="color: #d32f2f; font-weight:bold;">${count}x</td>`
+                        + `<td style="color: ${scoreColor}; font-weight:bold;">${score > 0 ? '+' : ''}${score}</td></tr>`;
                 });
                 tableBody.innerHTML += `<tbody>${rows}</tbody>`;
             }
@@ -444,29 +466,26 @@
             incorrectCount = 0;
             streak = 0;
             madeErrors = {};
+            wordScores = {};
             localStorage.removeItem('dutchTrainerStats');
             localStorage.removeItem('madeErrors');
+            localStorage.removeItem('wordScores');
             updateScoreDisplay();
         }
 
-        function prioritizeErrors() {
-            shuffle(wordList);
-            let errorItems = [];
-            let otherItems = [];
-
-            wordList.forEach(item => {
-                if (item === "") return;
-                const { article, noun } = item;
-                const errorKey = article.toUpperCase() + " " + noun.trim();
-                if (madeErrors.hasOwnProperty(errorKey)) {
-                    errorItems.push(item);
-                } else {
-                    otherItems.push(item);
-                }
+        // Gewogen keuze: gewicht = 2^saldo, begrensd tussen 2^-3 (1/8) en 2^5 (32)
+        function pickNextIndex() {
+            const weights = wordList.map((item, i) => {
+                if (i === currentWordIndex && wordList.length > 1) return 0; // geen onmiddellijke herhaling
+                const score = wordScores[wordKey(item)] || 0;
+                return Math.pow(2, Math.max(-3, Math.min(5, score)));
             });
-
-            shuffle(errorItems);
-            wordList = [...errorItems, ...otherItems];
+            let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+            for (let i = 0; i < weights.length; i++) {
+                r -= weights[i];
+                if (r <= 0 && weights[i] > 0) return i;
+            }
+            return 0;
         }
 
         function toggleMenu() {
@@ -492,8 +511,8 @@
             const btnDe = document.getElementById('btn-de');
             const btnHet = document.getElementById('btn-het');
             if (mode === 'combined') {
-                btnDe.innerHTML = '<span>de</span><span>die</span>';
-                btnHet.innerHTML = '<span>het</span><span>dat</span>';
+                btnDe.innerHTML = '<span>de</span><span>die<br>←</span>';
+                btnHet.innerHTML = '<span>het</span><span>dat<br>→</span>';
                 btnDe.setAttribute('aria-label', 'de ... die (pijl links)');
                 btnHet.setAttribute('aria-label', 'het ... dat (pijl rechts)');
             } else if (mode === 'relative') {
@@ -535,13 +554,7 @@
 
         // 4. CORE GAME FUNCTIONS
         function loadNextWord() {
-            if (currentWordIndex >= wordList.length - 1) {
-                shuffle(wordList);
-                currentWordIndex = 0;
-            } else {
-                currentWordIndex++;
-            }
-
+            currentWordIndex = pickNextIndex();
             refreshCurrentWordDisplay();
             acceptingChoice = true;
             bodyEl.style.backgroundColor = '';
@@ -551,9 +564,11 @@
             if (!acceptingChoice || gameView.style.display === 'none') return;
             acceptingChoice = false;
             const { noun: word, article: correctArticle } = wordList[currentWordIndex];
+            const key = wordKey(wordList[currentWordIndex]);
 
             if (correctArticle.split('/').includes(userChoice)) {
                 correctCount++;
+                wordScores[key] = (wordScores[key] || 0) - 1;
                 flashScreen('green');
                 streak++;
                 if ([10, 25, 50, 100].includes(streak)) {
@@ -562,6 +577,7 @@
                 }
             } else {
                 incorrectCount++;
+                wordScores[key] = (wordScores[key] || 0) + 1;
                 streak = 0;
                 flashScreen('red');
 
@@ -617,7 +633,7 @@
 
                 loadUserData();
                 updateScoreDisplay();
-                prioritizeErrors();
+                updateGameButtons();
                 loadNextWord();
             } catch (error) {
                 console.error("Failed to load words:", error);
